@@ -1,0 +1,44 @@
+name: Signal Doctor Pro Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Generate fresh Android v2 platform
+        run: cd flutter && flutter create --platforms=android --org com.signaldoctorpro --project-name signal_doctor_pro .
+      - name: Ensure Android network permission
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import re
+          p = Path('flutter/android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          if 'android.permission.INTERNET' not in s:
+              m = re.search(r'<manifest\b[^>]*>', s)
+              if not m:
+                  raise SystemExit('AndroidManifest.xml has no manifest root')
+              s = s[:m.end()] + '\n    <uses-permission android:name="android.permission.INTERNET" />' + s[m.end():]
+          if 'android:usesCleartextTraffic' not in s:
+              s = s.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+          p.write_text(s)
+          PYCODE
+      - name: Resolve packages
+        run: cd flutter && flutter pub get
+      - name: Analyze
+        run: cd flutter && flutter analyze --no-fatal-infos
+      - name: Widget tests
+        run: cd flutter && flutter test
+      - name: Build release APK
+        run: cd flutter && flutter build apk --release --dart-define="SDP_API_URL=${{ vars.SDP_API_URL || 'http://127.0.0.1:8000/api/v1' }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signal-doctor-pro-v6.0.0-redesigned-apk
+          path: flutter/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

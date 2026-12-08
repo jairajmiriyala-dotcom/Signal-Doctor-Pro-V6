@@ -1,0 +1,164 @@
+from fastapi import APIRouter, HTTPException, Query
+from uuid import uuid4
+from app.schemas import SignalFeatures, PatternRequest
+from app.core.legacy_engine import evaluate_signal, candle_pattern_engine, breakout_strength_engine
+from app.config import settings
+from app.db.database import SessionLocal
+from app.db.models import Signal, Prediction, JournalTrade
+from sqlalchemy import select
+from fastapi import UploadFile, File
+from pathlib import Path
+import tempfile, os
+from app.ml.trainer import train_csv, predict
+
+router = APIRouter()
+@router.get("/health")
+def health(): return {"status":"ok", "version":settings.app_version, "probability_model":"NOT_CONFIGURED"}
+@router.post("/signals/analyze")
+def analyze(payload: SignalFeatures):
+    result = evaluate_signal(payload.features | {"direction":payload.direction})
+    result["symbol"] = payload.symbol
+    result["score_semantics"] = "HEURISTIC_QUALITY_SCORE_NOT_WIN_PROBABILITY"
+    return result
+@router.post("/patterns/detect")
+def patterns(payload: PatternRequest):
+    return {"candlestick":candle_pattern_engine(payload.candles,payload.direction), "breakout":breakout_strength_engine(payload.candles,payload.direction)}
+@router.post("/signals")
+def create_signal(payload: dict):
+    required=("symbol","direction","entry","stop_loss","target1")
+    if any(k not in payload for k in required): raise HTTPException(422,"Missing required signal fields")
+    sid=uuid4().hex
+    row=Signal(id=sid,symbol=str(payload['symbol']).upper(),direction=str(payload['direction']).upper(),entry=float(payload['entry']),stop_loss=float(payload['stop_loss']),target1=float(payload['target1']),target2=payload.get('target2'),raw_text=payload.get('raw_text'))
+    with SessionLocal() as db: db.add(row); db.commit()
+    return {"id":sid,"status":"RECEIVED"}
+@router.get("/signals")
+def list_signals(limit:int=100):
+    with SessionLocal() as db:
+        rows=db.scalars(select(Signal).order_by(Signal.created_at.desc()).limit(min(max(limit,1),500))).all()
+        return [{"id":r.id,"symbol":r.symbol,"direction":r.direction,"entry":r.entry,"stop_loss":r.stop_loss,"target1":r.target1,"target2":r.target2,"status":r.status,"created_at":r.created_at} for r in rows]
+@router.post("/predictions/estimate")
+def estimate(payload: dict):
+    return predict(payload.get("features", {}), str(Path(settings.model_path).parent))
+
+@router.post("/ml/train-csv")
+async def ml_train_csv(file: UploadFile = File(...)):
+    if not file.filename.lower().endswith(".csv"):
+        raise HTTPException(415, "Upload a CSV file")
+    content = await file.read()
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(413, "CSV exceeds 25 MB limit")
+    fd, path = tempfile.mkstemp(suffix=".csv")
+    try:
+        with os.fdopen(fd, "wb") as out: out.write(content)
+        try: return train_csv(path, str(Path(settings.model_path).parent))
+        except Exception as exc: raise HTTPException(422, str(exc))
+    finally:
+        if os.path.exists(path): os.unlink(path)
+
+@router.get("/ml/status")
+def ml_status():
+    manifest = Path(settings.model_path).parent / "model_manifest.json"
+    if not manifest.exists(): return {"status":"NOT_TRAINED","active_model":None,"probabilities_enabled":False}
+    import json
+    try:
+        data=json.loads(manifest.read_text())
+        ready=bool(data.get("approved")) and (manifest.parent / data.get("artifact", "")).exists()
+        return {"status":"READY" if ready else "BLOCKED", "active_model":data.get("model_version"), "probabilities_enabled":ready, "metrics":data}
+    except Exception: return {"status":"ERROR","active_model":None,"probabilities_enabled":False}
+@router.get("/journal/trades")
+def journal():
+    with SessionLocal() as db:
+        rows=db.scalars(select(JournalTrade).order_by(JournalTrade.created_at.desc()).limit(500)).all()
+        return [{"id":r.id,"signal_id":r.signal_id,"outcome":r.outcome,"entry_price":r.entry_price,"exit_price":r.exit_price,"realized_r":r.realized_r,"notes":r.notes} for r in rows]
+@router.post("/journal/trades")
+def add_trade(payload:dict):
+    tid=uuid4().hex
+    row=JournalTrade(id=tid,signal_id=str(payload['signal_id']),entry_price=float(payload['entry_price']),outcome=str(payload.get('outcome','OPEN')),notes=payload.get('notes'))
+    with SessionLocal() as db: db.add(row); db.commit()
+    return {"id":tid,"status":"saved"}
+
+
+# Explicit lifecycle state machine. Terminal states cannot be reopened implicitly.
+_ALLOWED_TRANSITIONS = {
+    "RECEIVED": {"VALIDATED", "REJECTED", "CANCELLED"},
+    "VALIDATED": {"ACTIVE", "REJECTED", "CANCELLED", "EXPIRED"},
+    "ACTIVE": {"T1_HIT", "T2_HIT", "SL_HIT", "EXPIRED", "CANCELLED"},
+    "T1_HIT": {"T2_HIT", "SL_HIT", "EXPIRED"},
+    "T2_HIT": set(), "SL_HIT": set(), "REJECTED": set(),
+    "CANCELLED": set(), "EXPIRED": set(),
+}
+
+@router.get("/signals/{signal_id}")
+def get_signal(signal_id: str):
+    with SessionLocal() as db:
+        row = db.get(Signal, signal_id)
+        if row is None:
+            raise HTTPException(404, "Signal not found")
+        return {"id":row.id,"symbol":row.symbol,"direction":row.direction,"entry":row.entry,
+                "stop_loss":row.stop_loss,"target1":row.target1,"target2":row.target2,
+                "status":row.status,"created_at":row.created_at}
+
+@router.patch("/signals/{signal_id}/status")
+def update_signal_status(signal_id: str, payload: dict):
+    new_status = str(payload.get("status", "")).upper().strip()
+    if new_status not in _ALLOWED_TRANSITIONS:
+        raise HTTPException(422, "Unknown lifecycle status")
+    with SessionLocal() as db:
+        row = db.get(Signal, signal_id)
+        if row is None:
+            raise HTTPException(404, "Signal not found")
+        allowed = _ALLOWED_TRANSITIONS.get(row.status, set())
+        if new_status not in allowed:
+            raise HTTPException(409, f"Invalid lifecycle transition: {row.status} -> {new_status}")
+        row.status = new_status
+        db.commit()
+        return {"id":row.id,"status":row.status,"transition":"ACCEPTED"}
+
+@router.post("/risk/position-size")
+def position_size(payload: dict):
+    try:
+        capital = float(payload["capital"])
+        risk_pct = float(payload.get("risk_percent", 1.0))
+        entry = float(payload["entry"])
+        stop = float(payload["stop_loss"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(422, "capital, entry and stop_loss must be numeric")
+    if capital <= 0 or entry <= 0 or stop <= 0 or not 0 < risk_pct <= 5:
+        raise HTTPException(422, "Use positive prices/capital and risk_percent between 0 and 5")
+    per_unit = abs(entry - stop)
+    if per_unit <= 0:
+        raise HTTPException(422, "Entry and stop-loss must differ")
+    risk_amount = capital * risk_pct / 100.0
+    qty = int(risk_amount // per_unit)
+    return {"risk_amount":round(risk_amount,2),"risk_per_unit":round(per_unit,4),
+            "quantity":qty,"notional":round(qty*entry,2),"actual_risk":round(qty*per_unit,2),
+            "warning":"Position-size estimate only; account margin, fees, slippage and lot size are not included."}
+
+@router.get('/dashboard/metrics')
+def dashboard_metrics():
+    """Lifecycle-aware counts; ambiguous and unresolved signals are excluded from win rate."""
+    with SessionLocal() as db:
+        rows = db.scalars(select(Signal)).all()
+    statuses = [str(r.status or 'RECEIVED').upper() for r in rows]
+    total = len(rows)
+    t1 = statuses.count('T1_HIT')
+    t2 = statuses.count('T2_HIT')
+    sl = statuses.count('SL_HIT')
+    ambiguous = statuses.count('AMBIGUOUS')
+    expired = statuses.count('EXPIRED')
+    wins = t1 + t2
+    resolved = wins + sl
+    active = sum(s in {'ACTIVE', 'VALIDATED', 'ENTRY_TRIGGERED'} for s in statuses)
+    return {
+        'total_signals': total,
+        'active_signals': active,
+        't1_hits': t1,
+        't2_hits': t2,
+        'stop_losses': sl,
+        'ambiguous': ambiguous,
+        'expired': expired,
+        'resolved': resolved,
+        'wins': wins,
+        'resolved_win_rate_pct': round(wins / resolved * 100, 2) if resolved else None,
+        'win_rate_denominator': 'T1_HIT + T2_HIT + SL_HIT; ambiguous/unresolved excluded',
+    }

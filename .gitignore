@@ -1,0 +1,23 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.db
+model_registry/*
+flutter/.dart_tool/
+flutter/build/
+flutter/.flutter-plugins*
+flutter/android/local.properties
+*.jks
+*.keystore
+# Runtime data and secrets
+backend/.env
+backend/*.db
+backend/model_registry/
+backend/.venv/
+flutter/.dart_tool/
+flutter/build/
+flutter/.packages
+*.jks
+*.keystore
+key.properties
