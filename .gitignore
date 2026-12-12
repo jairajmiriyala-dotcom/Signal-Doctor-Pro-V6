@@ -27,3 +27,5 @@ key.properties
 
 # Local backup files
 *.bak
+
+flutter/lib/main.dart.bak*

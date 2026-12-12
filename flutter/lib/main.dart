@@ -80,10 +80,24 @@ class ApiService {
     if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
     return jsonDecode(r.body) as List<dynamic>;
   }
-  Future<Map<String,dynamic>> createSignal({required String symbol, required String direction, required double entry, required double stopLoss, required double target1}) async {
-    final r = await http.post(_uri('/signals'), headers: await _headers(json:true), body: jsonEncode({
-      'symbol': symbol, 'direction': direction, 'entry': entry, 'stop_loss': stopLoss, 'target1': target1,
-    })).timeout(const Duration(seconds: 15));
+  Future<Map<String,dynamic>> createSignal({
+    required String symbol,
+    required String direction,
+    required double entry,
+    required double stopLoss,
+    required double target1,
+    required Map<String,dynamic> features,
+  }) async {
+    final r = await http.post(_uri('/signals'),
+      headers: await _headers(json:true),
+      body: jsonEncode({
+        'symbol': symbol,
+        'direction': direction,
+        'entry': entry,
+        'stop_loss': stopLoss,
+        'target1': target1,
+        'features': features,
+      })).timeout(const Duration(seconds: 15));
     if (r.statusCode != 200) throw Exception('Save signal HTTP ${r.statusCode}: ${r.body}');
     return jsonDecode(r.body) as Map<String,dynamic>;
   }
@@ -191,23 +205,95 @@ class DashboardPage extends StatelessWidget {
 class SignalPage extends StatefulWidget { const SignalPage({super.key,required this.api,required this.onSaved}); final ApiService api; final VoidCallback onSaved; @override State<SignalPage> createState()=>_SignalPageState(); }
 class _SignalPageState extends State<SignalPage> {
   final symbol=TextEditingController(); final entry=TextEditingController(); final stop=TextEditingController(); final target=TextEditingController();
-  String direction='LONG'; bool busy=false; bool saving=false; String? error; String? saveMessage; Map<String,dynamic>? result; Map<String,dynamic>? prediction;
+  String direction='LONG'; bool busy=false; bool saving=false; String? error; String? saveMessage; Map<String,dynamic>? result; Map<String,dynamic>? prediction; Map<String,dynamic> analyzedFeatures = {};
+  String? analyzedSymbol;
+  String? analyzedDirection;
   @override void dispose(){symbol.dispose();entry.dispose();stop.dispose();target.dispose();super.dispose();}
   Future<void> analyze() async {
     FocusScope.of(context).unfocus();
-    final e=double.tryParse(entry.text),s=double.tryParse(stop.text),t=double.tryParse(target.text);
-    if(symbol.text.trim().isEmpty||e==null||s==null||t==null||e<=0||s<=0||t<=0){setState(()=>error='Enter a symbol and valid positive Entry, Stop Loss and Target 1 values.');return;}
-    if((direction=='LONG'&&(s>=e||t<=e))||(direction=='SHORT'&&(s<=e||t>=e))){setState(()=>error='Check price levels: LONG requires SL < Entry < Target; SHORT requires Target < Entry < SL.');return;}
-    setState(() { busy=true; error=null; result=null; prediction=null; });
-    try { final risk=(e-s).abs(); final reward=(t-e).abs(); final features={'price':e,'entry':e,'sl':s,'t1':t,'rr_t1':reward/risk}; final r=await widget.api.analyze(symbol.text.trim().toUpperCase(),direction,features); Map<String,dynamic>? p; try { p=await widget.api.predictT1(features); } catch (_) { p={'status':'UNAVAILABLE'}; } if(mounted)setState(() { result=r; prediction=p; }); }
-    catch(ex){if(mounted)setState(()=>error=ex.toString());}
-    finally{if(mounted)setState(()=>busy=false);}
+    final e = double.tryParse(entry.text);
+    final s = double.tryParse(stop.text);
+    final t = double.tryParse(target.text);
+
+    if (symbol.text.trim().isEmpty || e == null || s == null || t == null ||
+        e <= 0 || s <= 0 || t <= 0) {
+      setState(() => error = 'Enter a symbol and valid positive Entry, Stop Loss and Target 1 values.');
+      return;
+    }
+
+    if ((direction == 'LONG' && (s >= e || t <= e)) ||
+        (direction == 'SHORT' && (s <= e || t >= e))) {
+      setState(() => error = 'Check price levels: LONG requires SL < Entry < Target; SHORT requires Target < Entry < SL.');
+      return;
+    }
+
+    setState(() {
+      busy = true;
+      error = null;
+      result = null;
+      prediction = null;
+      saveMessage = null;
+    });
+
+    try {
+      final risk = (e - s).abs();
+      final reward = (t - e).abs();
+
+      final features = <String, dynamic>{
+        'price': e,
+        'entry': e,
+        'stop_loss': s,
+        'target1': t,
+        'rr_t1': reward / risk,
+      };
+
+
+      final analysisResult = await widget.api.analyze(
+        symbol.text.trim().toUpperCase(),
+        direction,
+        features,
+      );
+
+      Map<String, dynamic> predictionResult;
+      try {
+        predictionResult = await widget.api.predictT1(features);
+      } catch (predictionError) {
+        predictionResult = {
+          'status': 'UNAVAILABLE',
+          'message': predictionError.toString(),
+        };
+      }
+
+      if (mounted) {
+        analyzedFeatures = Map<String, dynamic>.from(features);
+        analyzedSymbol = symbol.text.trim().toUpperCase();
+        analyzedDirection = direction;
+        setState(() {
+          result = analysisResult;
+          prediction = predictionResult;
+        });
+      }
+    } catch (ex) {
+      if (mounted) setState(() => error = ex.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
+
   Future<void> saveSignal() async {
     final e=double.tryParse(entry.text), s=double.tryParse(stop.text), t=double.tryParse(target.text);
     if(e==null||s==null||t==null){setState(()=>saveMessage='Enter valid price levels before saving.');return;}
+    if (result == null || analyzedFeatures.isEmpty ||
+        analyzedFeatures['entry'] != e ||
+        analyzedFeatures['stop_loss'] != s ||
+        analyzedFeatures['target1'] != t ||
+        analyzedSymbol != symbol.text.trim().toUpperCase() ||
+        analyzedDirection != direction) {
+      setState(() => saveMessage = 'Run analysis again before saving this setup.');
+      return;
+    }
     setState(() { saving=true; saveMessage=null; });
-    try { final saved=await widget.api.createSignal(symbol:symbol.text.trim().toUpperCase(),direction:direction,entry:e,stopLoss:s,target1:t); if(mounted){setState(()=>saveMessage='Saved successfully · ID ${saved['id']}');widget.onSaved();} }
+    try { final saved=await widget.api.createSignal(symbol:symbol.text.trim().toUpperCase(),direction:direction,entry:e,stopLoss:s,target1:t,features:analyzedFeatures); if(mounted){setState(()=>saveMessage='Saved successfully · ID ${saved['id']}');widget.onSaved();} }
     catch(ex){if(mounted)setState(()=>saveMessage='Save failed: $ex');}
     finally{if(mounted)setState(()=>saving=false);}
   }
