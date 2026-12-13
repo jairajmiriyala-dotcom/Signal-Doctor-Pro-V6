@@ -30,7 +30,7 @@ jobs:
           flutter-version: '3.29.3'
           channel: stable
       - name: Generate fresh Android v2 platform
-        run: cd flutter && flutter create --platforms=android --org com.signaldoctorpro --project-name signal_doctor_pro .
+        run: cd flutter && flutter create --platforms=android --org com.signaldoctorpro --project-name app .
       - name: Verify release configuration
         env:
           SDP_API_URL: ${{ vars.SDP_API_URL }}
