@@ -19,7 +19,8 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 TARGETS = {"T1_HIT": 1, "NOT_T1": 0, "SL_HIT": 0, "T2_HIT": 1}
-NON_FEATURES = {"signal_time", "outcome", "signal_id", "symbol", "direction", "entry", "stop_loss", "target1", "target2", "exit_time", "exit_price", "label", "t1_hit"}
+NON_FEATURES = {"signal_time", "outcome", "signal_id", "symbol", "direction", "entry", "stop_loss", "target1", "target2", "exit_time", "exit_price", "label", "t1_hit", "t2_hit", "sl_hit", "mfe", "mae", "pnl", "profit", "loss", "realized_r", "return_pct", "target_hit", "exit_reason", "trade_status"}
+LEAKAGE_TOKENS = ("outcome", "target_hit", "t1_hit", "t2_hit", "sl_hit", "exit", "future", "forward", "label", "realized", "profit", "pnl", "mfe", "mae", "result")
 
 def train_csv(path: str, model_dir: str, min_rows: int = 100) -> dict:
     df = pd.read_csv(path)
@@ -29,7 +30,7 @@ def train_csv(path: str, model_dir: str, min_rows: int = 100) -> dict:
     df["signal_time"] = pd.to_datetime(df["signal_time"], errors="coerce", utc=True)
     df["label"] = df["outcome"].astype(str).str.upper().map(TARGETS)
     df = df.dropna(subset=["signal_time", "label"]).sort_values("signal_time").reset_index(drop=True)
-    features = [c for c in df.columns if c.lower() not in NON_FEATURES and pd.api.types.is_numeric_dtype(df[c])]
+    features = [c for c in df.columns if c.lower() not in NON_FEATURES and not any(t in c.lower() for t in LEAKAGE_TOKENS) and pd.api.types.is_numeric_dtype(df[c])]
     if len(features) < 3:
         raise ValueError("At least 3 numeric pre-signal feature columns are required")
     df = df.dropna(subset=["label"])
@@ -57,7 +58,10 @@ def train_csv(path: str, model_dir: str, min_rows: int = 100) -> dict:
     artifact = os.path.join(model_dir, "t1_hybrid.joblib")
     joblib.dump({"model": calibrated, "features": features, "model_version": "v6-hybrid-t1-1"}, artifact)
     digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    manifest = {"approved": True, "status": "READY", "model_version": "v6-hybrid-t1-1", "artifact": "t1_hybrid.joblib", "features": features, "dataset_sha256": digest, "rows": len(df), "train_rows": len(X_train), "calibration_rows": len(X_cal), "test_rows": len(X_test), "test_brier_score": float(brier_score_loss(y_test, probs)), "test_log_loss": float(log_loss(y_test, probs, labels=[0,1])), "test_auc": float(roc_auc_score(y_test, probs)), "test_accuracy": float(accuracy_score(y_test, pred)), "trained_at": datetime.now(timezone.utc).isoformat(), "split": "chronological 70/15/15"}
+    auc = float(roc_auc_score(y_test, probs))
+    brier = float(brier_score_loss(y_test, probs))
+    approved = bool(np.isfinite(auc) and auc >= 0.55 and brier < 0.25)
+    manifest = {"approved": approved, "status": "READY" if approved else "BLOCKED_METRICS", "approval_rule": "test AUC >= 0.55 and Brier < 0.25", "model_version": "v6-hybrid-t1-1", "artifact": "t1_hybrid.joblib", "features": features, "dataset_sha256": digest, "rows": len(df), "train_rows": len(X_train), "calibration_rows": len(X_cal), "test_rows": len(X_test), "test_brier_score": brier, "test_log_loss": float(log_loss(y_test, probs, labels=[0,1])), "test_auc": auc, "test_accuracy": float(accuracy_score(y_test, pred)), "trained_at": datetime.now(timezone.utc).isoformat(), "split": "chronological 70/15/15"}
     Path(model_dir, "model_manifest.json").write_text(json.dumps(manifest, indent=2))
     return manifest
 

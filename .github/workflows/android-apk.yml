@@ -2,17 +2,48 @@ name: Signal Doctor Pro Android APK
 on:
   workflow_dispatch:
   push:
+    branches: [ main, integrate-v6-into-main ]
+  pull_request:
     branches: [ main ]
 jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+      - name: Run backend tests
+        working-directory: backend
+        run: python -m pytest -q
+
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.29.3'
           channel: stable
       - name: Generate fresh Android v2 platform
         run: cd flutter && flutter create --platforms=android --org com.signaldoctorpro --project-name signal_doctor_pro .
+      - name: Verify release configuration
+        env:
+          SDP_API_URL: ${{ vars.SDP_API_URL }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
+        run: |
+          test -n "$SDP_API_URL" && case "$SDP_API_URL" in https://*) ;; *) echo "SDP_API_URL must be HTTPS"; exit 1;; esac
+          test -n "$FIREBASE_API_KEY"
+          test -n "$FIREBASE_APP_ID"
+          test -n "$FIREBASE_PROJECT_ID"
+          test -n "$FIREBASE_MESSAGING_SENDER_ID"
       - name: Ensure Android network permission
         run: |
           python3 - <<'PYCODE'
@@ -25,8 +56,6 @@ jobs:
               if not m:
                   raise SystemExit('AndroidManifest.xml has no manifest root')
               s = s[:m.end()] + '\n    <uses-permission android:name="android.permission.INTERNET" />' + s[m.end():]
-          if 'android:usesCleartextTraffic' not in s:
-              s = s.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
           p.write_text(s)
           PYCODE
       - name: Resolve packages
@@ -36,7 +65,20 @@ jobs:
       - name: Widget tests
         run: cd flutter && flutter test
       - name: Build release APK
-        run: cd flutter && flutter build apk --release --dart-define="SDP_API_URL=${{ vars.SDP_API_URL || 'http://127.0.0.1:8000/api/v1' }}"
+        env:
+          SDP_API_URL: ${{ vars.SDP_API_URL }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
+        run: |
+          cd flutter
+          flutter build apk --release \
+            --dart-define="SDP_API_URL=$SDP_API_URL" \
+            --dart-define="FIREBASE_API_KEY=$FIREBASE_API_KEY" \
+            --dart-define="FIREBASE_APP_ID=$FIREBASE_APP_ID" \
+            --dart-define="FIREBASE_PROJECT_ID=$FIREBASE_PROJECT_ID" \
+            --dart-define="FIREBASE_MESSAGING_SENDER_ID=$FIREBASE_MESSAGING_SENDER_ID"
       - uses: actions/upload-artifact@v4
         with:
           name: signal-doctor-pro-v6.0.0-redesigned-apk
