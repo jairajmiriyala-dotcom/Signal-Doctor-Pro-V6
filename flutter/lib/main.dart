@@ -180,7 +180,70 @@ class AnalysisReport extends StatelessWidget { const AnalysisReport({super.key,r
 
 class IntelligencePage extends StatelessWidget { const IntelligencePage({super.key,required this.ml,required this.onRefresh}); final Map<String,dynamic> ml; final VoidCallback onRefresh; @override Widget build(BuildContext context){final enabled=ml['probabilities_enabled']==true;return PageFrame(kicker:'Evidence & model governance',title:'Intelligence center',subtitle:'Model readiness, prediction controls and validation',trailing:IconButton(onPressed:onRefresh,icon:const Icon(Icons.refresh,color:teal)),children:[Panel(child:Row(children:[Icon(enabled?Icons.verified:Icons.model_training,color:enabled?teal:Colors.orange,size:30),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(enabled?'Validated model active':'Model not deployed',style:const TextStyle(fontWeight:FontWeight.w700,fontSize:16)),Text('Status: ${ml['status']??'UNKNOWN'}',style:const TextStyle(color:muted,fontSize:12))]))])),Panel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const SectionTitle('Prediction availability'),const SizedBox(height:12),_AvailabilityRow(label:'T1 win probability',value:enabled?'Enabled':'Unavailable',active:enabled),_AvailabilityRow(label:'T2 probability',value:enabled?'Check model output':'Unavailable',active:enabled),_AvailabilityRow(label:'Stop-loss risk',value:enabled?'Check model output':'Unavailable',active:enabled),_AvailabilityRow(label:'Calibration',value:ml['calibration_status']??'Not verified',active:ml['calibration_status']=='PASSED')])),const Panel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[SectionTitle('Required before release'),SizedBox(height:10),Bullet('Chronological train / validation / test split'),Bullet('No future-candle or target leakage'),Bullet('Probability calibration and reliability checks'),Bullet('Out-of-sample performance and drift monitoring'),Bullet('Model version, dataset hash and audit record')])),const Text('A heuristic score must never be displayed as a T1 probability. The prediction endpoint remains disabled until a validated model is registered.',style:TextStyle(color:muted,fontSize:11,height:1.5))]);} }
 
-class JournalPage extends StatelessWidget { const JournalPage({super.key,required this.trades,required this.onRefresh}); final List<dynamic> trades; final VoidCallback onRefresh; @override Widget build(BuildContext context)=>PageFrame(kicker:'Execution records',title:'Trade journal',subtitle:'Review recorded outcomes and execution history',trailing:IconButton(onPressed:onRefresh,icon:const Icon(Icons.refresh,color:teal)),children:[Panel(child:Row(children:[Expanded(child:BigMetric(label:'Recorded trades',value:'${trades.length}')),const SizedBox(width:12),Expanded(child:BigMetric(label:'Open positions',value:'${trades.where((x)=>(x as Map)['outcome']=='OPEN').length}'))])),if(trades.isEmpty)const Panel(child:EmptyState(icon:Icons.menu_book_outlined,title:'Your journal is empty',subtitle:'Trade records will appear here when they are added through the journal API.')) else ...trades.map((x)=>Panel(child:JournalRow(item:Map<String,dynamic>.from(x as Map))))]);} }
+class JournalPage extends StatelessWidget {
+  const JournalPage({
+    super.key,
+    required this.trades,
+    required this.onRefresh,
+  });
+
+  final List<dynamic> trades;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final openCount = trades.where((trade) {
+      return (trade as Map)['outcome'] == 'OPEN';
+    }).length;
+
+    return PageFrame(
+      kicker: 'Execution records',
+      title: 'Trade journal',
+      subtitle: 'Review recorded outcomes and execution history',
+      trailing: IconButton(
+        onPressed: onRefresh,
+        icon: const Icon(Icons.refresh, color: teal),
+      ),
+      children: [
+        Panel(
+          child: Row(
+            children: [
+              Expanded(
+                child: BigMetric(
+                  label: 'Recorded trades',
+                  value: '${trades.length}',
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: BigMetric(
+                  label: 'Open positions',
+                  value: '$openCount',
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (trades.isEmpty)
+          const Panel(
+            child: EmptyState(
+              icon: Icons.menu_book_outlined,
+              title: 'Your journal is empty',
+              subtitle: 'Trade records will appear here when they are added through the journal API.',
+            ),
+          )
+        else
+          ...trades.map((trade) {
+            return Panel(
+              child: JournalRow(
+                item: Map<String, dynamic>.from(trade as Map),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+}
 
 class SettingsPage extends StatefulWidget { const SettingsPage({super.key,required this.url,required this.status,required this.error,required this.onSave}); final String url,status; final String? error; final Future<void> Function(String) onSave; @override State<SettingsPage> createState()=>_SettingsPageState(); }
 class _SettingsPageState extends State<SettingsPage>{late final TextEditingController url; bool saving=false; @override void initState(){super.initState();url=TextEditingController(text:widget.url);}@override void dispose(){url.dispose();super.dispose();} @override Widget build(BuildContext context)=>PageFrame(kicker:'Application configuration',title:'Settings',subtitle:'Backend endpoint and service connectivity',children:[Panel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const SectionTitle('Backend connection'),const SizedBox(height:12),TextField(controller:url,keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'API base URL',hintText:'http://127.0.0.1:8000/api/v1')),const SizedBox(height:10),Text('Current status: ${widget.status}',style:TextStyle(color:widget.status=='Connected'?teal:Colors.orange,fontWeight:FontWeight.w700)),if(widget.error!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(widget.error!,style:const TextStyle(color:Color(0xFFFF7777),fontSize:11))),const SizedBox(height:13),SizedBox(width:double.infinity,child:FilledButton(onPressed:saving?null:()async{setState(()=>saving=true);await widget.onSave(url.text.trim());if(mounted)setState(()=>saving=false);},child:Text(saving?'CHECKING...':'SAVE & TEST CONNECTION')))])),const Panel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[SectionTitle('Service configuration'),SizedBox(height:10),StatusLine(label:'Upstox market data',value:'Not configured',good:false),StatusLine(label:'Firebase authentication',value:'Not configured',good:false),StatusLine(label:'Cloud sync',value:'Not configured',good:false),StatusLine(label:'Play Billing / premium',value:'Not configured',good:false)])),const Panel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[SectionTitle('Build information'),SizedBox(height:8),Text('Signal Doctor Pro 6.0.0 • Flutter Android client • API v1',style:TextStyle(color:muted,fontSize:12)),SizedBox(height:7),Text('Never place Upstox access tokens, Firebase service credentials or private keys in screenshots or a public Git repository.',style:TextStyle(color:Color(0xFFFFC46B),fontSize:11,height:1.5))]))]);}
@@ -194,4 +257,45 @@ class PriceField extends StatelessWidget{const PriceField({super.key,required th
 class BigMetric extends StatelessWidget{const BigMetric({super.key,required this.label,required this.value,this.suffix=''});final String label,value,suffix;@override Widget build(BuildContext context)=>Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:panel2,borderRadius:BorderRadius.circular(13)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:const TextStyle(color:muted,fontSize:10)),const SizedBox(height:5),Text('$value$suffix',maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:19,fontWeight:FontWeight.w800))]));}
 class EmptyState extends StatelessWidget{const EmptyState({super.key,required this.icon,required this.title,required this.subtitle});final IconData icon;final String title,subtitle;@override Widget build(BuildContext context)=>Center(child:Padding(padding:const EdgeInsets.symmetric(vertical:20),child:Column(children:[Icon(icon,color:muted,size:30),const SizedBox(height:8),Text(title,style:const TextStyle(fontWeight:FontWeight.w700)),const SizedBox(height:4),Text(subtitle,textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:11,height:1.4))])));}
 class SignalListRow extends StatelessWidget{const SignalListRow({super.key,required this.item});final Map<String,dynamic> item;@override Widget build(BuildContext context)=>Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:teal.withOpacity(.12),borderRadius:BorderRadius.circular(10)),child:Icon(item['direction']=='SHORT'?Icons.south_west:Icons.north_east,color:teal,size:18)),const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${item['symbol']??'—'}  ·  ${item['direction']??'—'}',style:const TextStyle(fontWeight:FontWeight.w700,fontSize:12)),Text('Entry ${item['entry']??'—'}  /  SL ${item['stop_loss']??'—'}',style:const TextStyle(color:muted,fontSize:10))])),Text('${item['status']??'NEW'}',style:const TextStyle(color:teal,fontSize:10,fontWeight:FontWeight.w700))]));}
-class JournalRow extends StatelessWidget{const JournalRow({super.key,required this.item});final Map<String,dynamic> item;@override Widget build(BuildContext context)=>Row(children:[const Icon(Icons.receipt_long,color:teal),const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${item['outcome']??'OPEN'}',style:const TextStyle(fontWeight:FontWeight.w700)),Text('Entry ${item['entry_price']??'—'}  •  Exit ${item['exit_price']??'—'}',style:const TextStyle(color:muted,fontSize:11))])),Text('${item['realized_r']??'—'} R',style:const TextStyle(fontWeight:FontWeight.w700))]));}
+class JournalRow extends StatelessWidget {
+  const JournalRow({
+    super.key,
+    required this.item,
+  });
+
+  final Map<String, dynamic> item;
+
+  @override
+  Widget build(BuildContext context) {
+    final outcome = item['outcome'] ?? 'OPEN';
+    final entry = item['entry_price'] ?? '—';
+    final exit = item['exit_price'] ?? '—';
+    final realizedR = item['realized_r'] ?? '—';
+
+    return Row(
+      children: [
+        const Icon(Icons.receipt_long, color: teal),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$outcome',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                'Entry $entry  •  Exit $exit',
+                style: const TextStyle(color: muted, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          '$realizedR R',
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ],
+    );
+  }
+}
