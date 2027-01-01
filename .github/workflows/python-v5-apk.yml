@@ -44,18 +44,25 @@ jobs:
             libncurses5-dev libncursesw5-dev \
             libtinfo6 cmake
 
-      - name: Verify Android SDK
+      - name: Locate Android SDK manager
+        shell: bash
         run: |
-          test -x "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
-          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -perm -u+x 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found in $ANDROID_HOME"
+            find "$ANDROID_HOME" -maxdepth 4 -type f -name sdkmanager 2>/dev/null || true
+            exit 1
+          fi
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          "$SDKMANAGER" --version
 
       - name: Install Android SDK packages
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" \
-            "platform-tools" \
-            "platforms;android-35" \
+          "$SDKMANAGER" \\
+            "platform-tools" \\
+            "platforms;android-35" \\
             "build-tools;37.0.0"
           "$SDKMANAGER" --list_installed
 
