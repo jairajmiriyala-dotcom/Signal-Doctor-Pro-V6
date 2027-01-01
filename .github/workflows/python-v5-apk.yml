@@ -96,7 +96,7 @@ jobs:
           if not key:
               raise SystemExit("Firebase GitHub secret is missing")
           Path("firebase_build_config.py").write_text(
-              "FIREBASE_WEB_API_KEY = " + repr(key) + "\\n"
+              "FIREBASE_WEB_API_KEY = " + repr(key) + chr(10)
           )
           print("Firebase configuration injected.")
           PY
