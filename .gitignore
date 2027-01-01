@@ -21,3 +21,13 @@ flutter/.packages
 *.jks
 *.keystore
 key.properties
+
+# Signal Doctor Pro V5.5.00 Android build
+python_v5_5_00/.buildozer/
+python_v5_5_00/bin/
+python_v5_5_00/__pycache__/
+python_v5_5_00/**/*.pyc
+python_v5_5_00/*.log
+python_v5_5_00/*.db
+python_v5_5_00/*.sqlite*
+python_v5_5_00/*token*

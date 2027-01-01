@@ -1,0 +1,16 @@
+# Merge these settings into the existing [app] section. Do NOT replace your current
+# package.name, package.domain, android.api, android.ndk, source.include_exts or requirements.
+
+# Add these to the existing android.permissions list (preserve existing permissions):
+# INTERNET, WAKE_LOCK, FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS
+
+# Add this service declaration under [app]:
+services = SdpScan:services/sdp_scan_service.py:foreground:sticky:foregroundServiceType=dataSync
+
+# Ensure requirements include these, while retaining all existing app dependencies:
+# python3,kivy,requests,cryptography,pyjnius,android
+
+# Use a python-for-android revision that supports foregroundServiceType (current p4a develop):
+p4a.branch = develop
+
+# Android 14+ requires the foregroundServiceType and matching FOREGROUND_SERVICE_DATA_SYNC permission.
