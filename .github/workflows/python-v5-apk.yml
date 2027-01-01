@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROIDSDK: /usr/local/lib/android/sdk
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,18 +44,20 @@ jobs:
             libncurses5-dev libncursesw5-dev \
             libtinfo6 cmake
 
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Verify Android SDK
+        run: |
+          test -x "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
+          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --version
 
       - name: Install Android SDK packages
         run: |
-          mkdir -p "$ANDROID_HOME"
-          yes | sdkmanager --licenses || true
-          sdkmanager \
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;37.0.0"
-          sdkmanager --list_installed
+          "$SDKMANAGER" --list_installed
 
       - name: Install Buildozer
         run: |
@@ -64,9 +71,6 @@ jobs:
 
       - name: Build Android APK
         working-directory: python_v5_5_00
-        env:
-          ANDROIDSDK: ${{ env.ANDROID_HOME }}
-          ANDROIDNDK: ${{ env.ANDROID_NDK_HOME }}
         run: |
           buildozer -v android debug
 
