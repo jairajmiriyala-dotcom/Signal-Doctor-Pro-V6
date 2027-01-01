@@ -58,12 +58,11 @@ jobs:
           "$SDKMANAGER" --version
 
       - name: Install Android SDK packages
+        shell: bash
         run: |
+          set -e
           yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" \\
-            "platform-tools" \\
-            "platforms;android-35" \\
-            "build-tools;37.0.0"
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;37.0.0"
           "$SDKMANAGER" --list_installed
 
       - name: Install Buildozer
