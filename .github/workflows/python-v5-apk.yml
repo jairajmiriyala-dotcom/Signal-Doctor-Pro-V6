@@ -61,9 +61,14 @@ jobs:
         shell: bash
         run: |
           set -e
-          yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;37.0.0"
-          "$SDKMANAGER" --list_installed
+          BUILDOZER_SDK="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$BUILDOZER_SDK/tools/bin"
+          ln -sf "$SDKMANAGER" "$BUILDOZER_SDK/tools/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$BUILDOZER_SDK" --licenses || true
+          "$SDKMANAGER" --sdk_root="$BUILDOZER_SDK" "platform-tools" "platforms;android-35" "build-tools;37.0.0"
+          test -x "$BUILDOZER_SDK/build-tools/37.0.0/aidl"
+          "$BUILDOZER_SDK/build-tools/37.0.0/aidl" || test "$?" -eq 1
+          ls -l "$BUILDOZER_SDK/build-tools/37.0.0/aidl"
 
       - name: Install Buildozer
         run: |
