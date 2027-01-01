@@ -16,7 +16,7 @@ fullscreen = 0
 
 android.permissions = INTERNET,ACCESS_NETWORK_STATE,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_DATA_SYNC,POST_NOTIFICATIONS
 android.api = 35
-android.minapi = 23
+android.minapi = 24
 android.ndk = 28c
 android.skip_update = True
 android.archs = arm64-v8a
