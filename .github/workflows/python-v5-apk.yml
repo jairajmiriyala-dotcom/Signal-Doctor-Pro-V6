@@ -62,8 +62,12 @@ jobs:
         run: |
           set -e
           BUILDOZER_SDK="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$BUILDOZER_SDK/tools/bin"
-          ln -sf "$SDKMANAGER" "$BUILDOZER_SDK/tools/bin/sdkmanager"
+          mkdir -p "$BUILDOZER_SDK/tools/bin" "$BUILDOZER_SDK/cmdline-tools"
+          ln -sfn "$SDKMANAGER" "$BUILDOZER_SDK/tools/bin/sdkmanager"
+          SDKMANAGER_LATEST="$(dirname "$(dirname "$SDKMANAGER")")"
+          ln -sfn "$SDKMANAGER_LATEST" "$BUILDOZER_SDK/cmdline-tools/latest"
+          test -x "$BUILDOZER_SDK/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$BUILDOZER_SDK/tools/bin/sdkmanager"
           yes | "$SDKMANAGER" --sdk_root="$BUILDOZER_SDK" --licenses || true
           "$SDKMANAGER" --sdk_root="$BUILDOZER_SDK" "platform-tools" "platforms;android-35" "build-tools;37.0.0"
           test -x "$BUILDOZER_SDK/build-tools/37.0.0/aidl"
