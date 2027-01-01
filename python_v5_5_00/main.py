@@ -30,7 +30,15 @@ SDP_UI_BUILD_LABEL = "V5_5_00_APK_ONLY_FOREGROUND_SERVICE"
 # Firebase project configuration is injected at build/runtime; do not commit API keys.
 # Set SDP_FIREBASE_WEB_API_KEY in the build environment or configure the encrypted local vault.
 FIREBASE_PROJECT_ID = 'signal-doctor-pro-7adcb'
-FIREBASE_WEB_API_KEY = os.environ.get("SDP_FIREBASE_WEB_API_KEY", "").strip()
+try:
+    from firebase_build_config import FIREBASE_WEB_API_KEY as _BUILD_FIREBASE_WEB_API_KEY
+except Exception:
+    _BUILD_FIREBASE_WEB_API_KEY = ""
+
+FIREBASE_WEB_API_KEY = (
+    os.environ.get("SDP_FIREBASE_WEB_API_KEY", "").strip()
+    or str(_BUILD_FIREBASE_WEB_API_KEY or "").strip()
+)
 # Testing backend endpoints; configure after deploying Firebase Functions.
 ADMIN_OVERVIEW_URL = ""
 

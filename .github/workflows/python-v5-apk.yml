@@ -84,6 +84,23 @@ jobs:
         run: |
           python -m py_compile main.py services/sdp_scan_service.py
 
+      - name: Inject Firebase configuration
+        working-directory: python_v5_5_00
+        env:
+          SDP_FIREBASE_WEB_API_KEY: ${{ secrets.SDP_FIREBASE_WEB_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          key = os.environ.get("SDP_FIREBASE_WEB_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("Firebase GitHub secret is missing")
+          Path("firebase_build_config.py").write_text(
+              "FIREBASE_WEB_API_KEY = " + repr(key) + "\\n"
+          )
+          print("Firebase configuration injected.")
+          PY
+
       - name: Build Android APK
         working-directory: python_v5_5_00
         run: |
