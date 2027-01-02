@@ -9013,6 +9013,16 @@ class SignalDoctorApp(App):
         if hasattr(self, "firebase_password_input"): self.firebase_password_input.text = ""
         try:
             activate_user_storage(self.firebase.uid)
+
+            # Initialize and verify the authenticated user's SQLite database.
+            backend_init()
+            db_health = backend_health()
+            if not db_health.get("ok"):
+                raise RuntimeError(
+                    "User SQLite database initialization failed: "
+                    + str(db_health.get("reason", db_health.get("integrity")))
+                )
+
             self.settings = load_settings()
             self.settings["firebase_api_key"] = self.firebase.api_key
             self.settings["firebase_project_id"] = self.firebase.project_id
