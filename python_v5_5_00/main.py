@@ -1281,49 +1281,184 @@ def realized_r_for(signal, report, policy):
     return None
 
 
+
+def _is_android_runtime():
+    try:
+        from kivy.utils import platform
+        return platform == "android"
+    except Exception:
+        return False
+
+
+class _AndroidKeystoreAESGCM:
+    """AES-GCM backed by a non-exportable Android Keystore key."""
+
+    def __init__(self, alias):
+        from jnius import autoclass, cast
+        self.autoclass = autoclass
+        self.cast = cast
+        self.alias = alias
+
+        KeyStore = autoclass("java.security.KeyStore")
+        self.ks = KeyStore.getInstance("AndroidKeyStore")
+        self.ks.load(None)
+
+        if not self.ks.containsAlias(alias):
+            KeyGenerator = autoclass("javax.crypto.KeyGenerator")
+            KeyProperties = autoclass("android.security.keystore.KeyProperties")
+            Builder = autoclass(
+                "android.security.keystore.KeyGenParameterSpec$Builder"
+            )
+            purpose = (
+                int(KeyProperties.PURPOSE_ENCRYPT)
+                | int(KeyProperties.PURPOSE_DECRYPT)
+            )
+            builder = Builder(alias, purpose)
+            builder.setBlockModes(cast("java.lang.String[]", ["GCM"]))
+            builder.setEncryptionPaddings(
+                cast("java.lang.String[]", ["NoPadding"])
+            )
+            builder.setRandomizedEncryptionRequired(False)
+            builder.setUserAuthenticationRequired(False)
+            generator = KeyGenerator.getInstance("AES", "AndroidKeyStore")
+            generator.init(builder.build())
+            generator.generateKey()
+
+        self.key = self.ks.getKey(alias, None)
+
+    @staticmethod
+    def _java_bytes(data):
+        from array import array
+        return array("b", (x if x < 128 else x - 256 for x in bytes(data)))
+
+    @staticmethod
+    def _python_bytes(data):
+        return bytes((int(x) & 255 for x in data))
+
+    def _cipher(self, mode, nonce, aad):
+        Cipher = self.autoclass("javax.crypto.Cipher")
+        GCMParameterSpec = self.autoclass(
+            "javax.crypto.spec.GCMParameterSpec"
+        )
+        cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        spec = GCMParameterSpec(128, self._java_bytes(nonce))
+        cipher.init(mode, self.key, spec)
+        cipher.updateAAD(self._java_bytes(aad))
+        return cipher
+
+    def encrypt(self, nonce, data, aad):
+        if len(nonce) != 12:
+            raise ValueError("AES-GCM nonce must be 12 bytes")
+        Cipher = self.autoclass("javax.crypto.Cipher")
+        cipher = self._cipher(
+            int(Cipher.ENCRYPT_MODE), nonce, aad
+        )
+        result = cipher.doFinal(self._java_bytes(data))
+        return self._python_bytes(result)
+
+    def decrypt(self, nonce, data, aad):
+        if len(nonce) != 12:
+            raise ValueError("AES-GCM nonce must be 12 bytes")
+        Cipher = self.autoclass("javax.crypto.Cipher")
+        cipher = self._cipher(
+            int(Cipher.DECRYPT_MODE), nonce, aad
+        )
+        result = cipher.doFinal(self._java_bytes(data))
+        return self._python_bytes(result)
+
+
 def _vault_key():
-    """Local AES key for the encrypted credential vault (app-private file fallback)."""
+    """Android Keystore on Android; app-private AES key on desktop."""
+    if _is_android_runtime():
+        return _AndroidKeystoreAESGCM(
+            "SignalDoctorPro.FirebaseVault.V2"
+        )
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     except Exception as exc:
-        raise RuntimeError("Credential vault requires cryptography (AES-GCM).") from exc
+        raise RuntimeError(
+            "Credential vault requires cryptography (AES-GCM)."
+        ) from exc
     if TOKEN_KEY_FILE.exists():
         key = TOKEN_KEY_FILE.read_bytes()
         if len(key) != 32:
-            raise RuntimeError("Credential vault key is damaged. Re-enter credentials after recovery.")
+            raise RuntimeError(
+                "Credential vault key is damaged. Re-enter credentials after recovery."
+            )
     else:
         key = os.urandom(32)
-        fd = os.open(str(TOKEN_KEY_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(
+            str(TOKEN_KEY_FILE),
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            0o600
+        )
         with os.fdopen(fd, "wb") as f:
-            f.write(key); f.flush(); os.fsync(f.fileno())
-    try: os.chmod(TOKEN_KEY_FILE, 0o600)
-    except Exception: pass
+            f.write(key)
+            f.flush()
+            os.fsync(f.fileno())
+    try:
+        os.chmod(TOKEN_KEY_FILE, 0o600)
+    except Exception:
+        pass
     return AESGCM(key)
-
 
 
 def load_credential_vault():
     if not CREDENTIAL_VAULT_FILE.exists():
         return {"firebase_api_key": "", "firebase_project_id": ""}
     raw = CREDENTIAL_VAULT_FILE.read_bytes()
-    if not raw.startswith(b"SDCV1") or len(raw) < 34:
-        raise RuntimeError("Credential vault format invalid; credentials must be re-entered.")
+    android = _is_android_runtime()
+    if android and raw.startswith(b"SDCV1"):
+        raise RuntimeError(
+            "Legacy Firebase vault cannot be opened with Android Keystore. "
+            "Your old vault was preserved. Re-enter Firebase credentials."
+        )
+    if not android and raw.startswith(b"SDCV2"):
+        raise RuntimeError(
+            "This vault was encrypted by Android Keystore and cannot be opened on desktop."
+        )
+    expected = b"SDCV2" if android else b"SDCV1"
+    if not raw.startswith(expected) or len(raw) < 34:
+        raise RuntimeError(
+            "Credential vault format invalid; credentials must be re-entered."
+        )
     try:
-        data = _vault_key().decrypt(raw[5:17], raw[17:], b"SignalDoctorProCredentialVaultV1")
+        data = _vault_key().decrypt(
+            raw[5:17], raw[17:],
+            b"SignalDoctorProCredentialVaultV1"
+        )
         result = json.loads(data.decode("utf-8"))
-        return {"firebase_api_key": str(result.get("firebase_api_key", "")), "firebase_project_id": str(result.get("firebase_project_id", ""))}
+        return {
+            "firebase_api_key": str(result.get("firebase_api_key", "")),
+            "firebase_project_id": str(result.get("firebase_project_id", ""))
+        }
     except Exception as exc:
-        raise RuntimeError("Unable to decrypt credential vault. Re-enter credentials or restore the vault/key pair.") from exc
+        raise RuntimeError(
+            "Unable to decrypt credential vault. Re-enter credentials; "
+            "the existing vault file was preserved."
+        ) from exc
 
 
 
 def save_credential_vault(credentials):
-    clean = {"firebase_api_key": str(credentials.get("firebase_api_key", "")), "firebase_project_id": str(credentials.get("firebase_project_id", ""))}
-    cipher = _vault_key(); nonce = os.urandom(12)
-    payload = cipher.encrypt(nonce, json.dumps(clean).encode("utf-8"), b"SignalDoctorProCredentialVaultV1")
-    atomic_write(CREDENTIAL_VAULT_FILE, b"SDCV1" + nonce + payload)
-    try: os.chmod(CREDENTIAL_VAULT_FILE, 0o600)
-    except Exception: pass
+    clean = {
+        "firebase_api_key": str(credentials.get("firebase_api_key", "")),
+        "firebase_project_id": str(credentials.get("firebase_project_id", ""))
+    }
+    android = _is_android_runtime()
+    cipher = _vault_key()
+    nonce = os.urandom(12)
+    payload = cipher.encrypt(
+        nonce,
+        json.dumps(clean).encode("utf-8"),
+        b"SignalDoctorProCredentialVaultV1"
+    )
+    prefix = b"SDCV2" if android else b"SDCV1"
+    atomic_write(CREDENTIAL_VAULT_FILE, prefix + nonce + payload)
+    try:
+        os.chmod(CREDENTIAL_VAULT_FILE, 0o600)
+    except Exception:
+        pass
 
 
 def load_settings():
@@ -2879,13 +3014,11 @@ class Storage:
 
     @staticmethod
     def _token_cipher():
-        """AES-GCM token encryption.
-
-        NOTE: the key file sits in the same app-private directory as the ciphertext,
-        so this protects against casual file copying/backup leaks, not against a
-        rooted device or app-sandbox compromise. Android Keystore (via jnius) would
-        be the stronger option.
-        """
+        """Android Keystore AES-GCM; desktop uses the existing file-key fallback."""
+        if _is_android_runtime():
+            return _AndroidKeystoreAESGCM(
+                "SignalDoctorPro.UpstoxToken.V2"
+            )
         try:
             from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         except Exception as exc:
@@ -2897,10 +3030,17 @@ class Storage:
         if key_path.exists():
             key = key_path.read_bytes()
             if len(key) != 32:
-                raise RuntimeError("The shared Upstox token encryption key is damaged; the app owner must reconfigure it.")
+                raise RuntimeError(
+                    "The shared Upstox token encryption key is damaged; "
+                    "the app owner must reconfigure it."
+                )
         else:
             key = os.urandom(32)
-            fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = os.open(
+                str(key_path),
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600
+            )
             with os.fdopen(fd, "wb") as handle:
                 handle.write(key)
                 handle.flush()
@@ -2916,10 +3056,16 @@ class Storage:
         value = str(token or "").strip()
         if not value:
             raise ValueError("Token is empty")
+        android = _is_android_runtime()
         cipher = Storage._token_cipher()
         nonce = os.urandom(12)
-        encrypted = cipher.encrypt(nonce, value.encode("utf-8"), b"SignalDoctorProTokenV1")
-        atomic_write(TOKEN_FILE, b"SDPT1" + nonce + encrypted)
+        encrypted = cipher.encrypt(
+            nonce,
+            value.encode("utf-8"),
+            b"SignalDoctorProTokenV1"
+        )
+        prefix = b"SDPT2" if android else b"SDPT1"
+        atomic_write(TOKEN_FILE, prefix + nonce + encrypted)
         try:
             os.chmod(TOKEN_FILE, 0o600)
         except Exception:
@@ -2928,27 +3074,48 @@ class Storage:
     @staticmethod
     def load_token():
         if not TOKEN_FILE.exists():
-            # Older releases stored tokens per account. Never auto-select one account's token;
-            # the app owner must provision the single shared token explicitly.
-            # One-time migration from plaintext token file to encrypted storage.
             if LEGACY_TOKEN_FILE.exists():
-                legacy_value = LEGACY_TOKEN_FILE.read_text(encoding="utf-8").strip()
+                legacy_value = LEGACY_TOKEN_FILE.read_text(
+                    encoding="utf-8"
+                ).strip()
                 if legacy_value:
                     Storage.save_token(legacy_value)
-                try:
+                    # Remove plaintext only after encrypted save succeeded.
                     LEGACY_TOKEN_FILE.unlink()
-                except Exception:
-                    pass
                 return legacy_value
             return ""
+
         payload = TOKEN_FILE.read_bytes()
-        if not payload.startswith(b"SDPT1") or len(payload) < 34:
-            raise RuntimeError("Saved token is not in the encrypted V1 format. Re-enter and save your token.")
+        android = _is_android_runtime()
+
+        if android and payload.startswith(b"SDPT1"):
+            raise RuntimeError(
+                "Legacy token encryption cannot be opened with Android Keystore. "
+                "The old token file was preserved. Enter and save your Upstox token again."
+            )
+        if not android and payload.startswith(b"SDPT2"):
+            raise RuntimeError(
+                "This token was encrypted by Android Keystore and cannot be opened on desktop."
+            )
+
+        expected = b"SDPT2" if android else b"SDPT1"
+        if not payload.startswith(expected) or len(payload) < 34:
+            raise RuntimeError(
+                "Saved token format is invalid. Re-enter and save your token."
+            )
+
         cipher = Storage._token_cipher()
         try:
-            return cipher.decrypt(payload[5:17], payload[17:], b"SignalDoctorProTokenV1").decode("utf-8").strip()
+            return cipher.decrypt(
+                payload[5:17],
+                payload[17:],
+                b"SignalDoctorProTokenV1"
+            ).decode("utf-8").strip()
         except Exception as exc:
-            raise RuntimeError("Cannot decrypt saved token. Re-enter and save it; the key may have changed.") from exc
+            raise RuntimeError(
+                "Cannot decrypt saved token. Re-enter and save it; "
+                "the original token file was preserved."
+            ) from exc
 
     JOURNAL_FIELDS = [
         "schema_version", "event_id", "signal_id", "checked_at", "market_state",
@@ -5067,10 +5234,17 @@ class FirebaseCloud:
                 "uid": self.uid,
                 "email": self.email
             }).encode("utf-8")
-            cipher = _vault_key()
+            android = _is_android_runtime()
+            cipher = (
+                _AndroidKeystoreAESGCM("SignalDoctorPro.FirebaseSession.V2")
+                if android else _vault_key()
+            )
             nonce = os.urandom(12)
-            encrypted = cipher.encrypt(nonce, data, b"SignalDoctorProFirebaseSessionV1")
-            atomic_write(AUTH_SESSION_FILE, b"SDFS1" + nonce + encrypted)
+            encrypted = cipher.encrypt(
+                nonce, data, b"SignalDoctorProFirebaseSessionV1"
+            )
+            prefix = b"SDFS2" if android else b"SDFS1"
+            atomic_write(AUTH_SESSION_FILE, prefix + nonce + encrypted)
             try:
                 os.chmod(AUTH_SESSION_FILE, 0o600)
             except Exception:
@@ -5080,10 +5254,8 @@ class FirebaseCloud:
             # Never store refresh tokens in plaintext. Allow the current Firebase
             # login to continue, but disclose that auto-login after restart is unavailable.
             self.session_persistence_error = str(exc)
-            try:
-                AUTH_SESSION_FILE.unlink(missing_ok=True)
-            except Exception:
-                pass
+            # Preserve any previously saved encrypted session on write failure.
+            # Never delete the old session merely because a new save failed.
 
     def _clear_saved_session(self):
         try: AUTH_SESSION_FILE.unlink(missing_ok=True)
@@ -5095,17 +5267,51 @@ class FirebaseCloud:
             return False
         try:
             raw = AUTH_SESSION_FILE.read_bytes()
-            if not raw.startswith(b"SDFS1") or len(raw) < 34:
+            android = _is_android_runtime()
+
+            if android and raw.startswith(b"SDFS1"):
+                self.session_persistence_error = (
+                    "Legacy Firebase session preserved. Please login again."
+                )
+                return False
+
+            if not android and raw.startswith(b"SDFS2"):
+                self.session_persistence_error = (
+                    "Android Keystore session cannot be restored on desktop."
+                )
+                return False
+
+            expected = b"SDFS2" if android else b"SDFS1"
+            if not raw.startswith(expected) or len(raw) < 34:
                 raise ValueError("Invalid saved session")
-            plain = _vault_key().decrypt(raw[5:17], raw[17:], b"SignalDoctorProFirebaseSessionV1")
+
+            cipher = (
+                _AndroidKeystoreAESGCM("SignalDoctorPro.FirebaseSession.V2")
+                if android else _vault_key()
+            )
+            plain = cipher.decrypt(
+                raw[5:17], raw[17:],
+                b"SignalDoctorProFirebaseSessionV1"
+            )
             saved = json.loads(plain.decode("utf-8"))
             self.refresh_token = str(saved.get("refresh_token", ""))
             self.uid = str(saved.get("uid", ""))
             self.email = str(saved.get("email", ""))
             if not self.refresh_token or not self.uid:
                 raise ValueError("Incomplete saved session")
-        except Exception:
-            self.logout()
+        except Exception as exc:
+            # Preserve the encrypted file for recovery/diagnostics.
+            # Clear only in-memory credentials; do not call logout() here.
+            self.id_token = ""
+            self.refresh_token = ""
+            self.uid = ""
+            self.email = ""
+            self.expires_at = 0.0
+            self.session_persistence_error = (
+                "Saved Firebase session could not be decrypted or validated: "
+                + str(exc)
+                + ". Existing encrypted session file was preserved."
+            )
             return False
         # Keep the encrypted refresh token if the device is offline. A transient
         # network error must not silently sign the user out or destroy the session.
@@ -9064,7 +9270,7 @@ class SignalDoctorApp(App):
         if self.firebase.session_persistence_error:
             self._auth_status(
                 "Login successful, but secure session saving is unavailable in this build. "
-                "You may need to login again after restarting. Add cryptography to Android build requirements.",
+                "You may need to login again after restarting. Secure session persistence is unavailable in this build.",
                 "#FBBF24"
             )
         else:
