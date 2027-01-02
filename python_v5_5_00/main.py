@@ -9027,6 +9027,25 @@ class SignalDoctorApp(App):
             self.settings["firebase_api_key"] = self.firebase.api_key
             self.settings["firebase_project_id"] = self.firebase.project_id
             self.signals = Storage.load_signals()
+
+            # Sync existing authenticated user's signal store into SQLite.
+            backend_upsert_signals(self.signals)
+
+            expected = len({
+                str(x.get("signal_id") or x.get("id") or "").strip()
+                for x in self.signals if isinstance(x, dict)
+                if str(x.get("signal_id") or x.get("id") or "").strip()
+            })
+
+            health = backend_health()
+            actual = health.get("counts", {}).get("signal_records", -1)
+
+            if not health.get("ok") or actual < expected:
+                raise RuntimeError(
+                    f"SQLite sync failed: expected={expected}, stored={actual}, "
+                    f"reason={health.get('reason', health.get('integrity'))}"
+                )
+
             self.candle_evidence = _load_candle_evidence()
             self.pending_signal = None
             self.latest_report_text = ""
