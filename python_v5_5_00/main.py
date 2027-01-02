@@ -2889,7 +2889,10 @@ class Storage:
         try:
             from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         except Exception as exc:
-            raise RuntimeError("Secure token storage requires the 'cryptography' package. Install it in Pydroid 3.") from exc
+            raise RuntimeError(
+                "AES-GCM runtime import failed: "
+                + type(exc).__name__ + ": " + str(exc)
+            ) from exc
         key_path = USER_TOKEN_KEY_FILE
         if key_path.exists():
             key = key_path.read_bytes()
