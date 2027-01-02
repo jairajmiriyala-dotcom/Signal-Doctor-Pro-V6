@@ -10580,9 +10580,9 @@ class SignalDoctorApp(App):
     def save_wallet_upstox_access_token(self):
         """Save the token entered directly on the wallet screen."""
         try:
-            token = str(getattr(self, "wallet_upstox_token_input", None).text or "").strip()
-            if len(token) < 20 or any(ch.isspace() for ch in token):
-                raise ValueError("Paste the complete access token as one uninterrupted string.")
+            token = "".join(str(getattr(self, "wallet_upstox_token_input", None).text or "").split())
+            if len(token) < 20:
+                raise ValueError("Paste the complete Upstox access token.")
             Storage.save_token(token)
             self.wallet_upstox_token_input.text = ""
             message = "[color=#FBBF24]Token saved encrypted. Tap VALIDATE TOKEN, then REFRESH LIVE PRICES.[/color]"
@@ -10596,9 +10596,9 @@ class SignalDoctorApp(App):
     def save_upstox_access_token(self):
         """Encrypt and store the newly pasted Upstox token without logging or displaying it."""
         try:
-            token = str(getattr(self, "upstox_token_input", None).text or "").strip()
-            if len(token) < 20 or any(ch.isspace() for ch in token):
-                raise ValueError("Paste the complete access token as one uninterrupted string.")
+            token = "".join(str(getattr(self, "upstox_token_input", None).text or "").split())
+            if len(token) < 20:
+                raise ValueError("Paste the complete Upstox access token.")
             Storage.save_token(token)
             self.upstox_token_input.text = ""
             self.upstox_token_status_label.text = (
