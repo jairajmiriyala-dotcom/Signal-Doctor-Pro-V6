@@ -15037,7 +15037,7 @@ class SignalDoctorApp(App):
             from jnius import autoclass
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
             package_name = str(activity.getPackageName())
-            service_class = autoclass(package_name + ".ServiceSdpScan")
+            service_class = autoclass(package_name + ".ServiceSdpscan")
             state_file = self._overnight_service_state_file()
             if state_file:
                 atomic_write(state_file, json.dumps({
